@@ -3,6 +3,7 @@
 # policy) and Falco (runtime detection), then the policies themselves.
 #   SKIP_CNI=1    use the cluster's existing network plugin (for a home lab)
 #   SKIP_FALCO=1  leave out runtime detection
+# In GitHub Codespaces, Falco is left out: it needs access to the host's kernel.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/versions.env
@@ -32,6 +33,12 @@ for i in $(seq 1 30); do
   echo "Kyverno isn't ready yet. Trying again in 10 seconds..."
   sleep 10
 done
+
+if [[ "${CODESPACES:-}" == true && -z "${SKIP_FALCO:-}" ]]; then
+  echo
+  echo "Codespaces detected: skipping Falco, which needs direct access to a Linux kernel."
+  SKIP_FALCO=1
+fi
 
 if [[ "${SKIP_FALCO:-0}" != 1 ]]; then
   step "Falco chart $FALCO_CHART_VERSION"

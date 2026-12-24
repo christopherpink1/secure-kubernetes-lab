@@ -51,7 +51,7 @@ echo
 echo "== Attacking"
 
 # 1. A privileged container could take over the node.
-r=$(result refused_with "PodSecurity|privileged" <<YAML
+r=$(result refused_with "violates PodSecurity" <<YAML
 apiVersion: v1
 kind: Pod
 metadata: { name: attack-privileged, namespace: web }
@@ -104,15 +104,17 @@ else
 fi
 
 # Results
-attacks=0; stopped=0
+attacks=0; stopped=0; skipped=0
 for row in "${ROWS[@]}"; do
   IFS='|' read -r _ control _ status <<<"$row"
   [[ -z $control ]] && continue
+  if [[ $status == SKIP ]]; then skipped=$((skipped + 1)); continue; fi
   attacks=$((attacks + 1))
   [[ $status == PASS ]] && stopped=$((stopped + 1))
 done
 echo
 echo "$stopped of $attacks attacks stopped."
+((skipped)) && echo "$skipped skipped (runtime detection isn't installed here)."
 
 if [[ -n $SUMMARY ]]; then
   {
