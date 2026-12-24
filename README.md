@@ -1,5 +1,7 @@
 # Secure Kubernetes Lab
 
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/christopherpink1/secure-kubernetes-lab)
+
 A small Kubernetes cluster built to be attacked. Every change runs a pipeline that builds the cluster from scratch, deploys an app, tries seven attacks and checks that each one is stopped.
 
 ## The attacks
@@ -38,15 +40,21 @@ Only images that pass the vulnerability scan get signed, and the cluster only ru
 | Runtime | Falco | Alerts on suspicious activity inside containers |
 | Supply chain | Trivy, Cosign | Scans and signs every image |
 
-## Run it yourself
+## Try it yourself
 
-You need Docker, [kind](https://kind.sigs.k8s.io/), kubectl and Helm.
+**In your browser, nothing to install:** click the Codespaces button above. When the terminal opens at the bottom, type `make up`, then `make attack`.
+
+**On your own computer:** you need Docker, kind, kubectl and Helm (on Windows, use WSL).
 
 ```bash
+git clone https://github.com/christopherpink1/secure-kubernetes-lab.git
+cd secure-kubernetes-lab
 make up       # build the cluster and deploy everything (about 5 minutes)
 make attack   # try to break it
 make down     # delete the cluster
 ```
+
+Then try to break it yourself: [docs/try-it.md](docs/try-it.md) has three things to paste into the same terminal, including one that turns a control off so you can watch the test catch it.
 
 On an existing cluster that already enforces network policies (for example a kubeadm lab with Calico), use `make lab` instead of `make up`.
 
@@ -61,7 +69,7 @@ On an existing cluster that already enforces network policies (for example a kub
 | `detection/` | Falco settings and the custom detection rule |
 | `attacks/` | The attack script |
 | `scripts/` | Setup scripts and pinned versions |
-| `docs/` | Design choices and what would change in production |
+| `docs/` | Design choices, what would change in production, and how to try it |
 
 ## Security of the pipeline itself
 

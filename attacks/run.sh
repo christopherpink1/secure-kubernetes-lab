@@ -15,6 +15,11 @@ SUMMARY=""
 
 ROWS=()
 FAILED=0
+
+if ! kubectl get namespace web >/dev/null 2>&1; then
+  echo "No lab cluster found. Run 'make up' first (about five minutes), then 'make attack'." >&2
+  exit 1
+fi
 record() { # name, control (empty for app checks), expected, PASS|FAIL|SKIP, detail
   ROWS+=("$1|$2|$3|$4")
   [[ $4 == FAIL ]] && FAILED=1
@@ -46,6 +51,12 @@ record "Web app reaches the database" "" "Works" "$(result db_replied "$out")" "
 
 out=$(kubectl auth can-i get configmap/web-config -n web --as=system:serviceaccount:web:web-app 2>&1)
 record "Web app reads its own settings" "" "Works" "$(result contains "$out" "yes")" "can-i: $out"
+
+if ((FAILED)); then
+  echo
+  echo "The app isn't working, so attack results would mean nothing. Check 'kubectl get pods -A', or run 'make up' again." >&2
+  exit 1
+fi
 
 echo
 echo "== Attacking"
