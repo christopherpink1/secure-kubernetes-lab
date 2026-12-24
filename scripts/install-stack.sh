@@ -22,7 +22,16 @@ kubectl apply --server-side -f "https://github.com/kyverno/kyverno/releases/down
 kubectl -n kyverno wait --for=condition=Available deployment --all --timeout=300s
 
 step "Policies"
-kubectl apply -f policies/restrict-image-registries.yaml -f policies/verify-image-signatures.yaml
+# Kyverno reports ready a little before its webhook has a certificate,
+# so keep trying for up to 5 minutes.
+for i in $(seq 1 30); do
+  if kubectl apply -f policies/restrict-image-registries.yaml -f policies/verify-image-signatures.yaml; then
+    break
+  fi
+  if [[ $i == 30 ]]; then echo "Kyverno never became ready. Stopping."; exit 1; fi
+  echo "Kyverno isn't ready yet. Trying again in 10 seconds..."
+  sleep 10
+done
 
 if [[ "${SKIP_FALCO:-0}" != 1 ]]; then
   step "Falco chart $FALCO_CHART_VERSION"
