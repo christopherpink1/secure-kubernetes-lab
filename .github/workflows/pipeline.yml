@@ -1,0 +1,167 @@
+name: Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Nothing is allowed by default. Each job asks for only what it needs.
+permissions: {}
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_PREFIX: ghcr.io/christopherpink1/secure-kubernetes-lab
+
+jobs:
+  test:
+    name: Lint and policy tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tools (checksums verified)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -fsSL -o /tmp/kubeconform.tgz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  /tmp/kubeconform.tgz" | sha256sum -c -
+          tar xzf /tmp/kubeconform.tgz -C "$HOME/bin" kubeconform
+          curl -fsSL -o /tmp/kyverno.tgz https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+          echo "06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2  /tmp/kyverno.tgz" | sha256sum -c -
+          tar xzf /tmp/kyverno.tgz -C "$HOME/bin" kyverno
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Lint scripts
+        run: shellcheck --severity=warning scripts/*.sh attacks/*.sh
+
+      - name: Validate Kubernetes manifests
+        run: kubeconform -strict -summary -ignore-missing-schemas app/ policies/*.yaml
+
+      - name: Policy unit tests
+        run: kyverno test policies/tests
+
+  build:
+    name: Build, scan and sign images
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push images to GHCR
+      id-token: write # keyless signing with Sigstore
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build web image
+        id: web
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/web
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE_PREFIX }}/web:main,${{ env.IMAGE_PREFIX }}/web:sha-${{ github.sha }}
+
+      - name: Build db image
+        id: db
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/db
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE_PREFIX }}/db:main,${{ env.IMAGE_PREFIX }}/db:sha-${{ github.sha }}
+
+      # Built the same way but never signed. The cluster must refuse it.
+      - name: Build unsigned test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/web
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE_PREFIX }}/unsigned:main
+
+      - name: Install Trivy and Cosign (checksums verified)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -fsSL -o /tmp/trivy.tgz https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  /tmp/trivy.tgz" | sha256sum -c -
+          tar xzf /tmp/trivy.tgz -C "$HOME/bin" trivy
+          curl -fsSL -o "$HOME/bin/cosign" https://github.com/sigstore/cosign/releases/download/v2.6.6/cosign-linux-amd64
+          echo "5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905  $HOME/bin/cosign" | sha256sum -c -
+          chmod +x "$HOME/bin/cosign"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      # Only images that pass the scan get signed, so only scanned images can run.
+      - name: Scan images for critical vulnerabilities
+        env:
+          WEB: ${{ env.IMAGE_PREFIX }}/web@${{ steps.web.outputs.digest }}
+          DB: ${{ env.IMAGE_PREFIX }}/db@${{ steps.db.outputs.digest }}
+        run: |
+          trivy image --exit-code 1 --severity CRITICAL --ignore-unfixed --no-progress "$WEB"
+          trivy image --exit-code 1 --severity CRITICAL --ignore-unfixed --no-progress "$DB"
+
+      - name: Sign images (keyless)
+        env:
+          WEB: ${{ env.IMAGE_PREFIX }}/web@${{ steps.web.outputs.digest }}
+          DB: ${{ env.IMAGE_PREFIX }}/db@${{ steps.db.outputs.digest }}
+        run: |
+          cosign sign --yes "$WEB"
+          cosign sign --yes "$DB"
+
+  attack:
+    name: Build the cluster and attack it
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          install_only: true
+
+      - name: Create the cluster
+        run: bash scripts/create-cluster.sh
+
+      - name: Install the security stack
+        run: bash scripts/install-stack.sh
+
+      - name: Deploy the app
+        run: bash scripts/deploy-app.sh
+
+      - name: Attack
+        env:
+          REQUIRE_FALCO: "1"
+        run: bash attacks/run.sh --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Show cluster state if something failed
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          kubectl -n kyverno logs deploy/kyverno-admission-controller --tail=100 || true
