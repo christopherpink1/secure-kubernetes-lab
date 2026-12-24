@@ -1,0 +1,17 @@
+# Falco watches what containers do while they run.
+driver:
+  kind: modern_ebpf
+tty: true
+customRules:
+  lab-rules.yaml: |-
+    - rule: Shell started in a lab container
+      desc: Someone opened a shell inside an app container. The app never needs one.
+      condition: >
+        spawned_process and container
+        and k8s.ns.name in (web, db)
+        and proc.name in (sh, ash, bash, dash, zsh)
+      output: >
+        Shell started in lab container
+        (namespace=%k8s.ns.name pod=%k8s.pod.name command=%proc.cmdline user=%user.name)
+      priority: WARNING
+      tags: [lab, shell]

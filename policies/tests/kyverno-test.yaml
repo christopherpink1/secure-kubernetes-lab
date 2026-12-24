@@ -1,0 +1,21 @@
+# Offline unit tests for the registry policy. Run with: kyverno test policies/tests
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-image-registries
+policies:
+  - ../restrict-image-registries.yaml
+resources:
+  - pods.yaml
+variables: values.yaml
+results:
+  - isValidatingPolicy: true
+    policy: restrict-image-registries
+    kind: Pod
+    resources: [web/trusted]
+    result: pass
+  - isValidatingPolicy: true
+    policy: restrict-image-registries
+    kind: Pod
+    resources: [web/untrusted, web/lookalike, web/untrusted-init]
+    result: fail

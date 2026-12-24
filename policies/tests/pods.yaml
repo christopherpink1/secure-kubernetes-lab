@@ -1,0 +1,43 @@
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: trusted
+  namespace: web
+spec:
+  containers:
+    - name: c
+      image: ghcr.io/christopherpink1/secure-kubernetes-lab/web:main
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: untrusted
+  namespace: web
+spec:
+  containers:
+    - name: c
+      image: docker.io/library/busybox:1.37
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lookalike
+  namespace: web
+spec:
+  containers:
+    - name: c
+      image: ghcr.io/christopherpink1/secure-kubernetes-lab-evil/web:main
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: untrusted-init
+  namespace: web
+spec:
+  initContainers:
+    - name: i
+      image: docker.io/library/busybox:1.37
+  containers:
+    - name: c
+      image: ghcr.io/christopherpink1/secure-kubernetes-lab/web:main
